@@ -1,17 +1,11 @@
+import logging
 import os
-import threading
-import torch
-import customtkinter as ctk
-import chromadb
-from sentence_transformers import SentenceTransformer
-from transformers import AutoModelForCausalLM, AutoTokenizer
 
-# Configuração visual do aplicativo
-ctk.set_appearance_mode("Dark")
-ctk.set_default_color_theme("blue")
+import streamlit as st
+import torch
 
 # =========================================================================================
-# 🧠 PARTE 1: INTELIGÊNCIA ARTIFICIAL E RAG (Processamento, Leis e LLaMA)
+# PARTE 1: MOTOR DE ANALISE
 # =========================================================================================
 class MotorIA:
     def __init__(self):
@@ -23,6 +17,11 @@ class MotorIA:
 
     def carregar_motores(self):
         """Carrega o banco de leis e o modelo LLaMA na memória RAM."""
+        import chromadb
+        import torch
+        from sentence_transformers import SentenceTransformer
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
         diretorio_script = os.path.dirname(os.path.abspath(__file__))
         caminho_chroma = os.path.join(diretorio_script, "chroma_db_sus")
         modelo_base_id = "meta-llama/Llama-3.2-3B-Instruct"
@@ -108,108 +107,114 @@ class MotorIA:
 
 
 # =========================================================================================
-# 🖥️ PARTE 2: INTERFACE GRÁFICA (Telas, Botões e Eventos)
+# INTERFACE WEB
 # =========================================================================================
-class InterfaceGrafica(ctk.CTk):
-    def __init__(self):
-        super().__init__()
+st.set_page_config(
+    page_title="Agente Auditor do SUS",
+    layout="centered",
+)
 
-        self.title("Agente de Auditoria de Conformidade do SUS")
-        self.geometry("900x700")
+st.session_state.setdefault("ia", MotorIA())
+st.session_state.setdefault(
+    "messages",
+    [
+        {
+            "role": "assistant",
+            "content": (
+                "Olá! Sou o Agente Auditor do SUS. Depois de preparar a IA, "
+                "você pode fazer uma pergunta sobre a legislação disponível "
+                "ou enviar o texto de um ato administrativo para análise."
+            ),
+        }
+    ],
+)
+st.session_state.setdefault("load_error", None)
+st.session_state.setdefault("analysis_error", None)
+ia = st.session_state["ia"]
 
-        # Instancia a IA (mas ainda não a carrega na RAM)
-        self.ia = MotorIA()
+with st.sidebar:
+    st.markdown("## Agente Auditor")
+    st.caption("Análise de conformidade na legislação do SUS")
+    st.divider()
 
-        self.construir_tela()
+    if ia.pronto:
+        st.success("Assistente pronto")
+        st.caption("Modelo e base jurídica carregados nesta sessão.")
+    else:
+        st.info("Assistente ainda não iniciado")
+        if st.button("Preparar assistente", type="primary", use_container_width=True):
+            st.session_state["load_error"] = None
+            try:
+                with st.spinner("Carregando o modelo e a base jurídica..."):
+                    ia.carregar_motores()
+            except Exception as erro:
+                logging.exception("Falha ao carregar o assistente")
+                st.session_state["load_error"] = str(erro)
+            st.rerun()
 
-    def construir_tela(self):
-        """Desenha os botões e caixas de texto na tela."""
-        # Título
-        self.title_label = ctk.CTkLabel(
-            self, text="Agente Auditor de Conformidade do SUS", font=ctk.CTkFont(size=20, weight="bold")
+    if st.session_state["load_error"]:
+        st.error(f"Não foi possível iniciar o assistente: {st.session_state['load_error']}")
+
+    st.divider()
+    st.markdown("**Como usar**")
+    st.markdown(
+        "1. Prepare o assistente.\n"
+        "2. Faça uma pergunta ou envie um plano de ação.\n"
+        "3. Envie e acompanhe a resposta aqui."
+    )
+
+    if st.button("Nova conversa", use_container_width=True):
+        st.session_state["analysis_error"] = None
+        st.session_state["messages"] = [
+            {
+                "role": "assistant",
+                "content": (
+                    "Faça uma pergunta ou envie um plano de ação para começar."
+                ),
+            }
+        ]
+        st.rerun()
+
+st.title("Auditoria de conformidade do SUS")
+st.caption("Consulte a base jurídica ou peça a análise de um ato administrativo.")
+
+if not ia.pronto:
+    st.warning("Prepare o assistente no menu à esquerda para começar a conversa.")
+
+for mensagem in st.session_state["messages"]:
+    avatar = (
+        ":material/description:"
+        if mensagem["role"] == "assistant"
+        else ":material/person:"
+    )
+    with st.chat_message(mensagem["role"], avatar=avatar):
+        st.markdown(mensagem["content"])
+
+if st.session_state["analysis_error"]:
+    st.error(f"Não foi possível concluir a análise: {st.session_state['analysis_error']}")
+
+texto_usuario = st.chat_input(
+    "Escreva sua pergunta ou cole o documento...",
+    disabled=not ia.pronto,
+)
+
+if texto_usuario:
+    st.session_state["analysis_error"] = None
+    st.session_state["messages"].append(
+        {"role": "user", "content": texto_usuario}
+    )
+    with st.chat_message("user", avatar=":material/person:"):
+        st.markdown(texto_usuario)
+
+    try:
+        with st.chat_message("assistant", avatar=":material/description:"):
+            with st.spinner("Consultando a base e preparando a resposta..."):
+                resposta = ia.analisar_texto(texto_usuario)
+            st.markdown(resposta)
+        st.session_state["messages"].append(
+            {"role": "assistant", "content": resposta}
         )
-        self.title_label.pack(pady=10)
-
-        # Botão Ligar Motores
-        self.btn_carregar = ctk.CTkButton(
-            self, text="1. Ligar Inteligência Artificial (Carregar RAM)", command=self.evento_carregar_ia
-        )
-        self.btn_carregar.pack(pady=5)
-
-        # Label de Status
-        self.status_label = ctk.CTkLabel(
-            self, text="Status: Aguardando inicialização...", font=ctk.CTkFont(size=12, slant="italic")
-        )
-        self.status_label.pack(pady=5)
-
-        # Caixa de Entrada do Usuário
-        self.lbl_entrada = ctk.CTkLabel(
-            self, text="Digite sua mensagem, portaria ou documento abaixo:", font=ctk.CTkFont(size=14, weight="bold")
-        )
-        self.lbl_entrada.pack(anchor="w", padx=20, pady=(10, 0))
-
-        self.txt_entrada = ctk.CTkTextbox(self, height=150)
-        self.txt_entrada.pack(fill="x", padx=20, pady=5)
-        self.txt_entrada.insert("1.0", "Oi, quem é você?") # Exemplo de teste inicial
-
-        # Botão Enviar
-        self.btn_analisar = ctk.CTkButton(
-            self, text="2. Enviar para Análise", command=self.evento_analisar_texto, state="disabled", fg_color="green"
-        )
-        self.btn_analisar.pack(pady=15)
-
-        # Caixa de Resposta da IA
-        self.lbl_saida = ctk.CTkLabel(
-            self, text="Resposta da IA / Parecer Técnico:", font=ctk.CTkFont(size=14, weight="bold")
-        )
-        self.lbl_saida.pack(anchor="w", padx=20, pady=(5, 0))
-
-        self.txt_saida = ctk.CTkTextbox(self, height=220)
-        self.txt_saida.pack(fill="both", expand=True, padx=20, pady=10)
-
-    # --- Eventos de Clique (Executados em Threads para não travar a tela) ---
-    def evento_carregar_ia(self):
-        self.btn_carregar.configure(state="disabled")
-        self.status_label.configure(text="Status: Carregando modelo e banco de leis na RAM... (Aguarde)")
-        threading.Thread(target=self._tarefa_carregar_ia, daemon=True).start()
-
-    def _tarefa_carregar_ia(self):
-        try:
-            self.ia.carregar_motores()
-            self.status_label.configure(text="Status: IA e Banco de Leis Prontos!")
-            self.btn_analisar.configure(state="normal")
-        except Exception as e:
-            self.status_label.configure(text=f"Erro ao carregar IA: {e}")
-
-    def evento_analisar_texto(self):
-        self.btn_analisar.configure(state="disabled")
-        self.status_label.configure(text="Status: Analisando e gerando resposta...")
-        self.txt_saida.delete("1.0", "end")
-        threading.Thread(target=self._tarefa_analisar_texto, daemon=True).start()
-
-    def _tarefa_analisar_texto(self):
-        try:
-            texto_digitado = self.txt_entrada.get("1.0", "end").strip()
-            if not texto_digitado:
-                self.txt_saida.insert("1.0", "Por favor, digite alguma coisa na caixa acima.")
-                return
-
-            # Chama a IA enviando o texto real do usuário
-            resposta = self.ia.analisar_texto(texto_digitado)
-            
-            # Mostra a resposta na tela
-            self.txt_saida.insert("1.0", resposta)
-            self.status_label.configure(text="Status: Resposta concluída!")
-        except Exception as e:
-            self.txt_saida.insert("1.0", f"Erro na análise: {e}")
-            self.status_label.configure(text="Status: Falha na geração.")
-        finally:
-            self.btn_analisar.configure(state="normal")
-
-
-# =========================================================================================
-# 🚀 PONTO DE ENTRADA DO APLICATIVO
-# =========================================================================================
-if __name__ == "__main__":
-    app = InterfaceGrafica()
-    app.mainloop()
+    except Exception as erro:
+        logging.exception("Falha ao analisar a mensagem")
+        st.session_state["analysis_error"] = str(erro)
+        st.error(f"Não foi possível concluir a análise: {erro}")

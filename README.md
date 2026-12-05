@@ -22,7 +22,7 @@ AGENTE/
 ├── .gitignore
 ├── README.md                # Este manual de instruções
 ├── indexador_rag.py         # Motor de indexação paralela com cache incremental em SQLite
-├── interface.py             # Interface CustomTkinter (GUI + Motor de IA + Comitê Multi-Agente)
+├── interface.py             # Interface web local e motor de IA
 ├── requirements.txt         # Dependências do projeto
 ├── testModelo.py            # Script genérico de teste do modelo (CPU/Padrão)
 └── testModeloGPU.py         # Script de validação/teste utilizando GPU
@@ -61,6 +61,13 @@ Com o ambiente ativado, instale os pacotes listados no `requirements.txt`:
 ```bash
 pip install -r requirements.txt
 ```
+
+### 4. Iniciar a interface web
+Com o ambiente ativado, execute na raiz do projeto:
+```bash
+streamlit run interface.py --server.address 127.0.0.1
+```
+O navegador abrirá a interface local em `http://localhost:8501`. Clique em **Preparar assistente** para carregar o modelo e a base jurídica; esse primeiro carregamento pode demorar e requer acesso ao modelo no Hugging Face. Para alternar o tema, use o menu no canto superior direito e escolha **System**, **Light** ou **Dark**.
 
 ---
 
