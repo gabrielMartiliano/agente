@@ -71,12 +71,13 @@ uv venv .venv_linux --python 3.11
 echo "🔄 Ativando o ambiente virtual..."
 source .venv_linux/bin/activate
 
-# 8. Instala PRIMEIRO o PyTorch otimizado para NVIDIA CUDA (índice cu121)
-echo "🔥 Instalando PyTorch/torchvision/torchaudio para NVIDIA CUDA (cu121)..."
-uv pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+# 8. Instala PRIMEIRO o PyTorch otimizado para NVIDIA CUDA (índice cu124)
+#    torch>=2.6 é exigido pelo transformers para retomar checkpoints (indexNvidia.py --retomar)
+echo "🔥 Instalando PyTorch/torchvision/torchaudio para NVIDIA CUDA (cu124)..."
+uv pip install "torch>=2.6" torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
 
 # 9. Instala as dependências base do projeto (com dependências transitivas:
-#    numpy, tokenizers, safetensors, pyarrow, psutil etc. O torch cu121 já
+#    numpy, tokenizers, safetensors, pyarrow, psutil etc. O torch cu124 já
 #    instalado satisfaz os requisitos e não é substituído)
 echo "📚 Instalando dependências base do requirements.txt..."
 uv pip install -r requirements.txt
@@ -84,6 +85,10 @@ uv pip install -r requirements.txt
 # 10. Instala o huggingface_hub (necessário para autenticação em modelos "gated")
 echo "🤗 Instalando huggingface_hub..."
 uv pip install huggingface_hub
+
+# 11. Dependências da interface web com RAG (interface.py)
+echo "🖥️ Instalando dependências da interface (Streamlit + RAG)..."
+uv pip install streamlit chromadb sentence-transformers pyyaml
 
 echo "✅ Ambiente NVIDIA/CUDA configurado com sucesso e isolado com UV!"
 echo "👉 Dica: Para ativar o ambiente depois, use: source .venv_linux/bin/activate"
