@@ -5,6 +5,7 @@ import math
 import os
 import re
 import sqlite3
+import time
 import unicodedata
 from collections import Counter
 
@@ -262,6 +263,8 @@ for mensagem in st.session_state["messages"]:
     )
     with st.chat_message(mensagem["role"], avatar=avatar):
         st.markdown(mensagem["content"])
+        if "tempo" in mensagem:
+            st.caption(f"Pensou por {mensagem['tempo']:.1f} s")
 
 if st.session_state["analysis_error"]:
     st.error(f"Não foi possível concluir a análise: {st.session_state['analysis_error']}")
@@ -281,11 +284,14 @@ if texto_usuario:
 
     try:
         with st.chat_message("assistant", avatar=":material/description:"):
+            inicio = time.perf_counter()
             with st.spinner("Consultando a base e preparando a resposta..."):
                 resposta = ia.analisar_texto(texto_usuario)
+            tempo = time.perf_counter() - inicio
             st.markdown(resposta)
+            st.caption(f"Pensou por {tempo:.1f} s")
         st.session_state["messages"].append(
-            {"role": "assistant", "content": resposta}
+            {"role": "assistant", "content": resposta, "tempo": tempo}
         )
     except Exception as erro:
         logging.exception("Falha ao analisar a mensagem")
