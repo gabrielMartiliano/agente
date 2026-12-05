@@ -5,7 +5,12 @@
 .venv/
 venv/
 .venv_linux
+.venv_nvidia/
 env/
+.env
+
+# Base vetorial do RAG (gerada por indexador_rag.py)
+chroma_db_sus/
 
 # ==========================================
 # 2. Pesos, Modelos e Checkpoints (CRÍTICO)
