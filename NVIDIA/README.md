@@ -12,7 +12,7 @@ Treino LoRA do `meta-llama/Llama-3.2-3B` e interface web com RAG, rodando na GPU
 - Windows: crie um venv e instale
   ```bash
   pip install "torch>=2.6" torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
-  pip install -r requirements.txt streamlit chromadb sentence-transformers pyyaml
+  pip install -r requirements.txt streamlit chromadb sentence-transformers pyyaml pypdf
   ```
 
 ## 1. Montar o dataset
@@ -75,24 +75,48 @@ Clique em **Preparar assistente**. O carregamento leva ~2,5 min (modelo + base j
 
 Usado pela interface, pelo `montar_dataset.py --rag` e pelo `avaliarModelo.py --comparar`, para que treino, avaliação e uso tenham o mesmo prompt.
 
-- Consulta só normas federais: Constituição, Lei 8.080, Lei 8.142, LC 141 e Decreto 7.508 (de `chroma_db_sus/`), mais as normas de vigilância sanitária usadas no treino (`data/OK_*.md`). As normas estaduais e municipais do Chroma ficam de fora.
+- Consulta só as normas federais do `chroma_db_sus/` (caminhos `constituicao.md` e `federais/...`, ~19 mil trechos). As normas estaduais e municipais do Chroma ficam de fora.
 - Se a pergunta cita uma norma (ex.: "RDC nº 50/2002"), a busca fica restrita a ela.
 - Candidatos por palavra-chave + similaridade vetorial (`all-MiniLM-L6-v2`), reordenados pelo cross-encoder multilíngue `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`. Os 3 melhores trechos vão no prompt, sem o cabeçalho de metadados do Chroma.
 - Na interface, a busca roda na CPU para deixar a VRAM inteira para o LLaMA.
 
+### Normas federais de saúde no Chroma
+
+`scripts/importar_normas_oficiais.py` converte os textos oficiais (Planalto e BVS/Ministério da Saúde) para o formato do `indexador_rag.py`, em `data/normas_federais_saude/federais/saude/`:
+
+| Norma | Fonte |
+|---|---|
+| Lei 6.437/1977, Lei 9.656/1998, Lei 12.401/2011 | Planalto |
+| RDC 50/2002, RDC 44/2009, RDC 216/2004 | BVS |
+| RDC 406/2020 | BVS (PDF) |
+| Portarias de Consolidação GM/MS 2/2017 e 4/2017 | BVS |
+
+- Texto tachado (revogado) é descartado.
+- Tabelas viram frases com o nome da coluna de cada valor, ex.: "Sala de imunização: … DIMENSÃO (min.): 6,0 m²" e "Febre Amarela: … Imediata (até 24 horas) para: MS, SES, SMS".
+- Os anexos das portarias de consolidação ficam rotulados em cada trecho.
+
+Os `.md` gerados estão versionados. Para indexá-los numa `chroma_db_sus` existente (faça backup antes; ~5 min, só toca nesses arquivos):
+
+```bash
+python indexador_rag.py --base data/normas_federais_saude
+```
+
+Para regenerar os `.md` a partir das fontes: `python scripts/importar_normas_oficiais.py` (requer `pypdf` para a RDC 406/2020). A RDC 665/2022 não tem texto oficial disponível e ficou de fora.
+
 ## Resultados (253 perguntas, RTX 4070 Laptop)
 
-| | Treino sem trechos, sem RAG | Treino sem trechos, com RAG | Treino `--rag`, sem RAG | **Treino `--rag`, com RAG** |
+| | Treino sem trechos, com RAG | Treino `--rag` (só 5 normas no RAG), com RAG | Treino `--rag` (14 normas no RAG), sem RAG | **Treino `--rag` (14 normas no RAG), com RAG** |
 |---|---|---|---|---|
-| F1 | 0,46 | 0,42 | 0,43 | **0,50** |
-| Números certos (30 perguntas) | 35% | 28% | 22% | **31%** |
-| Veredito (188 perguntas) | 166 | 157 | 166 | **164** |
-| Respostas com normas extras | 5 | 27 | 5 | **3** |
+| F1 | 0,42 | 0,50 | 0,43 | **0,51** |
+| Números certos (30 perguntas) | 28% | 31% | 30% | **44%** |
+| Veredito (188 perguntas) | 157 | 164 | 167 | **167** |
+| Respostas com normas extras | 27 | 3 | 4 | **3** |
 
-238 das 253 perguntas vêm do próprio dataset de treino, o que favorece o modelo treinado com `--rag`. Nas 15 inéditas, o veredito ficou em 5/11 (antes 6/11).
+Com as normas de vigilância sanitária no RAG, os números certos em `03_vigilancia_sanitaria` subiram de 48% para 73%. Tempo médio por pergunta com RAG: ~1 s de busca + ~1 s de geração em lote (na interface, ~5 s por resposta).
+
+238 das 253 perguntas vêm do próprio dataset de treino, o que favorece o modelo treinado com `--rag`. Nas 15 inéditas, o veredito ficou em 5/11.
 
 ## Limitações conhecidas
 
 - O modelo ainda erra valores exatos (áreas em m², prazos) com frequência.
-- A Lei 9.656/1998 e a Lei 12.401/2011 (bloco 4) não estão na base do RAG.
-- As tabelas da RDC 50/2002 viram trechos quebrados no chunking, o que atrapalha as perguntas de dimensionamento.
+- A RDC 665/2022 não está na base do RAG.

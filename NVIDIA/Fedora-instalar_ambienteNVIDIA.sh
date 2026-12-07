@@ -88,7 +88,7 @@ uv pip install huggingface_hub
 
 # 11. Dependências da interface web com RAG (interface.py)
 echo "🖥️ Instalando dependências da interface (Streamlit + RAG)..."
-uv pip install streamlit chromadb sentence-transformers pyyaml
+uv pip install streamlit chromadb sentence-transformers pyyaml pypdf
 
 echo "✅ Ambiente NVIDIA/CUDA configurado com sucesso e isolado com UV!"
 echo "👉 Dica: Para ativar o ambiente depois, use: source .venv_linux/bin/activate"
