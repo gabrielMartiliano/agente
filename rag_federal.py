@@ -1,7 +1,6 @@
 # ==========================================
 # RAG das normas federais de saúde (usado por interface.py e NVIDIA/avaliarModelo.py)
 # ==========================================
-import glob
 import json
 import math
 import os
@@ -14,11 +13,10 @@ import chromadb
 import torch
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
-from indexador_rag import criar_chunks, separar_frontmatter
-
 DIRETORIO_SCRIPT = os.path.dirname(os.path.abspath(__file__))
 
-# RAG: apenas normas federais (chroma_db_sus) + normas de vigilância usadas no treino (data/OK_*.md)
+# RAG: apenas as normas federais de saúde do chroma_db_sus (caminhos federais/...; geradas por
+# scripts/importar_normas_oficiais.py e indexadas com indexador_rag.py --base data/normas_federais_saude)
 CAMINHO_CHROMA = os.path.join(DIRETORIO_SCRIPT, "chroma_db_sus")
 NOME_COLECAO = "base_juridica_sus"
 MODELO_EMBEDDING = "all-MiniLM-L6-v2"
@@ -28,19 +26,20 @@ CANDIDATOS_RERANK = 40
 
 # Reconhece a norma citada na pergunta para restringir a busca a ela
 NORMAS_CITADAS = {
-    "RDC_050_2002": r"RDC\D{0,12}0?50\b",
-    "RDC_044_2009": r"RDC\D{0,12}0?44\b",
-    "RDC_216_2004": r"RDC\D{0,12}216\b",
-    "RDC_406_2020": r"RDC\D{0,12}406\b",
-    "RDC_665_2022": r"RDC\D{0,12}665\b",
-    "LEI_6437_1977": r"6\.?437",
-    "GM_MS_04_2017": r"Consolida[çc][ãa]o\D{0,15}4\b|GM/MS\D{0,6}4/2017",
-    "GM_MS_02_2017": r"Consolida[çc][ãa]o\D{0,15}2\b|GM/MS\D{0,6}2/2017",
+    "constituicao": r"Constitui[çc][ãa]o|\bCF\b",
     "lei-8080-1990": r"8\.?080",
     "lei-8142-1990": r"8\.?142",
     "lei-complementar-141-2012": r"\b141/2012|Complementar\D{0,6}141\b",
     "decreto-7508-2011": r"7\.?508",
-    "constituicao": r"Constitui[çc][ãa]o|\bCF\b",
+    "lei-6437-1977": r"6\.?437",
+    "lei-9656-1998": r"9\.?656",
+    "lei-12401-2011": r"12\.?401",
+    "rdc-50-2002": r"RDC\D{0,12}0?50\b",
+    "rdc-44-2009": r"RDC\D{0,12}0?44\b",
+    "rdc-216-2004": r"RDC\D{0,12}216\b",
+    "rdc-406-2020": r"RDC\D{0,12}406\b",
+    "portaria-consolidacao-2-2017": r"Consolida[çc][ãa]o\D{0,15}2\b|GM/MS\D{0,6}2/2017",
+    "portaria-consolidacao-4-2017": r"Consolida[çc][ãa]o\D{0,15}4\b|GM/MS\D{0,6}4/2017",
 }
 
 
@@ -66,7 +65,7 @@ class BaseLegal:
         self.reranker = CrossEncoder(MODELO_RERANK, device=dispositivo)
         self.textos, self.fontes, embeddings = [], [], []
 
-        # 1) Normas federais já indexadas no chroma_db_sus (ignora as milhões de normas estaduais/municipais)
+        # Normas federais do chroma_db_sus (ignora as milhões de normas estaduais/municipais)
         manifesto = sqlite3.connect(os.path.join(CAMINHO_CHROMA, "indexador_manifesto.sqlite3"))
         ids = [
             i
@@ -81,19 +80,6 @@ class BaseLegal:
         self.textos += [_compactar(d) for d in dados["documents"]]
         self.fontes += [md["fonte"] for md in dados["metadatas"]]
         embeddings.append(torch.tensor(dados["embeddings"], dtype=torch.float32))
-
-        # 2) Normas de vigilância sanitária usadas no dataset de treino (data/OK_*.md)
-        novos = []
-        for caminho in sorted(glob.glob(os.path.join(DIRETORIO_SCRIPT, "data", "OK*.md"))):
-            with open(caminho, encoding="utf-8", errors="ignore") as f:
-                _, corpo = separar_frontmatter(f.read())
-            fonte = os.path.basename(caminho)
-            titulo = fonte.removesuffix(".md").replace("OK-", "").replace("OK_", "").replace("_", " ")
-            for _, trecho, _ in criar_chunks(corpo):
-                novos.append(f"Norma: {titulo}\n{trecho}")
-                self.fontes.append(fonte)
-        self.textos += novos
-        embeddings.append(self.encoder.encode(novos, convert_to_tensor=True, batch_size=256).float().cpu())
 
         self.embeddings = torch.nn.functional.normalize(torch.cat(embeddings), dim=1).to(dispositivo)
 
