@@ -30,12 +30,12 @@ Com `--rag`, cada exemplo recebe o mesmo bloco "Trechos da legislação" que a i
 - 15% com trechos sorteados sem relação (o modelo aprende a ignorar contexto inútil);
 - 15% sem trechos.
 
-A busca usa a GPU se disponível (~5 min para 2.013 perguntas). O `data/dataset_mestre.jsonl` do repositório já está no formato `--rag`.
+A busca usa a GPU se disponível (~5 min para 2.013 perguntas). Os prompts chegam a ~1.300 tokens; o treino usa `max_length=1536`. O `data/dataset_mestre.jsonl` do repositório já está no formato `--rag`.
 
 ## 2. Treinar
 
 ```bash
-python NVIDIA/indexNvidia.py            # do zero (3 épocas, ~40 min na RTX 4070 Laptop)
+python NVIDIA/indexNvidia.py            # do zero (3 épocas, ~1h30 na RTX 4070 Laptop)
 python NVIDIA/indexNvidia.py --retomar  # continua do último checkpoint em training/checkpoints_salvos
 ```
 
@@ -77,7 +77,11 @@ Usado pela interface, pelo `montar_dataset.py --rag` e pelo `avaliarModelo.py --
 
 - Consulta só as normas federais do `chroma_db_sus/` (caminhos `constituicao.md` e `federais/...`, ~19 mil trechos). As normas estaduais e municipais do Chroma ficam de fora.
 - Se a pergunta cita uma norma (ex.: "RDC nº 50/2002"), a busca fica restrita a ela.
-- Candidatos por palavra-chave + similaridade vetorial (`all-MiniLM-L6-v2`), reordenados pelo cross-encoder multilíngue `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`. Os 3 melhores trechos vão no prompt, sem o cabeçalho de metadados do Chroma.
+- A RDC 50/2002 também é reconhecida pelo nome do regulamento ("Norma de Infraestrutura Física de EAS", "Regulamento Técnico de Projetos Físicos" etc.).
+- Candidatos por palavra-chave (com bônus para pares de palavras exatos, ex.: "triagem clínica") + similaridade vetorial (`all-MiniLM-L6-v2`), reordenados pelo cross-encoder multilíngue `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`.
+- Ordem final: fusão (RRF) do cross-encoder com o ranking por palavra-chave. O cross-encoder sozinho confunde linhas de tabela parecidas.
+- Os 5 melhores trechos vão no prompt, sem o cabeçalho de metadados do Chroma.
+- Nas 411 perguntas do dataset com valores numéricos, o valor da resposta aparece nos trechos enviados em 73% delas (antes: 65%, com 3 trechos e só o cross-encoder).
 - Na interface, a busca roda na CPU para deixar a VRAM inteira para o LLaMA.
 
 ### Normas federais de saúde no Chroma
@@ -105,14 +109,18 @@ Para regenerar os `.md` a partir das fontes: `python scripts/importar_normas_ofi
 
 ## Resultados (253 perguntas, RTX 4070 Laptop)
 
-| | Treino sem trechos, com RAG | Treino `--rag` (só 5 normas no RAG), com RAG | Treino `--rag` (14 normas no RAG), sem RAG | **Treino `--rag` (14 normas no RAG), com RAG** |
-|---|---|---|---|---|
-| F1 | 0,42 | 0,50 | 0,43 | **0,51** |
-| Números certos (30 perguntas) | 28% | 31% | 30% | **44%** |
-| Veredito (188 perguntas) | 157 | 164 | 167 | **167** |
-| Respostas com normas extras | 27 | 3 | 4 | **3** |
+Todas as colunas são do modelo treinado com `--rag`, exceto a primeira.
 
-Com as normas de vigilância sanitária no RAG, os números certos em `03_vigilancia_sanitaria` subiram de 48% para 73%. Tempo médio por pergunta com RAG: ~1 s de busca + ~1 s de geração em lote (na interface, ~5 s por resposta).
+| | Treino sem trechos, com RAG | 5 normas no RAG, 3 trechos | 14 normas, 3 trechos | **14 normas, 5 trechos + fusão (atual), sem RAG** | **14 normas, 5 trechos + fusão (atual), com RAG** |
+|---|---|---|---|---|---|
+| F1 | 0,42 | 0,50 | 0,51 | 0,43 | **0,55** |
+| Números certos (30 perguntas) | 28% | 31% | 44% | 25% | **40%** |
+| Veredito (188 perguntas) | 157 | 164 | 167 | 167 | **167** |
+| Respostas com normas extras | 27 | 3 | 3 | 3 | **6** |
+
+- Com 5 trechos e a fusão, o F1 com RAG melhorou em 138 perguntas e piorou em 24.
+- "Números certos" cobre só 30 perguntas e oscila muito: o modelo atual muitas vezes escreve "Notificação Compulsória Imediata" sem "24 horas", o que a métrica conta como erro.
+- Tempo: busca ~1 s por pergunta; na interface, ~4 s por resposta. Na avaliação em lotes de 8, a geração com RAG passou de ~1 s para ~4 s por pergunta (prompts mais longos no lote).
 
 238 das 253 perguntas vêm do próprio dataset de treino, o que favorece o modelo treinado com `--rag`. Nas 15 inéditas, o veredito ficou em 5/11.
 
