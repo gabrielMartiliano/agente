@@ -21,8 +21,10 @@ CAMINHO_CHROMA = os.path.join(DIRETORIO_SCRIPT, "chroma_db_sus")
 NOME_COLECAO = "base_juridica_sus"
 MODELO_EMBEDDING = "all-MiniLM-L6-v2"
 MODELO_RERANK = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"  # multilíngue (português)
-TRECHOS_CONTEXTO = 3
+TRECHOS_CONTEXTO = 5
 CANDIDATOS_RERANK = 40
+PESO_PAR = 2  # bônus por par de palavras da pergunta presente no trecho
+K_RRF = 10  # constante da fusão por posição (reciprocal rank fusion)
 
 # Reconhece a norma citada na pergunta para restringir a busca a ela
 NORMAS_CITADAS = {
@@ -34,10 +36,12 @@ NORMAS_CITADAS = {
     "lei-6437-1977": r"6\.?437",
     "lei-9656-1998": r"9\.?656",
     "lei-12401-2011": r"12\.?401",
-    "rdc-50-2002": r"RDC\D{0,12}0?50\b",
+    # A RDC 50/2002 também é citada pelo nome do regulamento (ex.: "Norma de Infraestrutura Física de EAS")
+    "rdc-50-2002": r"RDC\D{0,12}0?50\b|Projetos? F[íi]sicos?|Infraestrutura F[íi]sica|Programa[çc][ãa]o F[íi]sica"
+    r"|Atividades em Estabelecimentos Assistenciais|Instala[çc][õo]es Prediais|Arquitetura em (?:Sa[úu]de|EAS)",
     "rdc-44-2009": r"RDC\D{0,12}0?44\b",
     "rdc-216-2004": r"RDC\D{0,12}216\b",
-    "rdc-406-2020": r"RDC\D{0,12}406\b",
+    "rdc-406-2020": r"RDC\D{0,12}406\b|Farmacovigil[âa]ncia",
     "portaria-consolidacao-2-2017": r"Consolida[çc][ãa]o\D{0,15}2\b|GM/MS\D{0,6}2/2017",
     "portaria-consolidacao-4-2017": r"Consolida[çc][ãa]o\D{0,15}4\b|GM/MS\D{0,6}4/2017",
 }
@@ -46,6 +50,11 @@ NORMAS_CITADAS = {
 def _palavras(texto):
     sem_acento = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
     return [p for p in re.findall(r"[a-z0-9]+", sem_acento) if len(p) >= 3 or p.isdigit()]
+
+
+def _pares(palavras):
+    """Pares de palavras vizinhas ('triagem clinica'), para favorecer o nome exato do ambiente/doença."""
+    return {f"{a} {b}" for a, b in zip(palavras, palavras[1:])}
 
 
 def _compactar(documento):
@@ -87,6 +96,7 @@ class BaseLegal:
         self.palavras = [set(_palavras(t)) for t in self.textos]
         frequencia = Counter(p for conjunto in self.palavras for p in conjunto)
         self.idf = {p: math.log(len(self.textos) / f) for p, f in frequencia.items()}
+        self.pares = [_pares(_palavras(t)) for t in self.textos]
 
     def buscar(self, pergunta):
         consulta = self.encoder.encode([pergunta], convert_to_tensor=True).float()
@@ -95,16 +105,28 @@ class BaseLegal:
         citadas = [chave for chave, padrao in NORMAS_CITADAS.items() if re.search(padrao, pergunta, re.IGNORECASE)]
         universo = [i for i, f in enumerate(self.fontes) if any(c in f for c in citadas)] or range(len(self.textos))
 
-        # Candidatos = melhores por palavra-chave + melhores por similaridade vetorial (dentro da norma citada)
-        termos = set(_palavras(pergunta))
-        lexical = sorted(universo, key=lambda i: -sum(self.idf.get(p, 0) for p in termos & self.palavras[i]))
+        # Candidatos = melhores por palavra-chave (com e sem bônus de pares de palavras) + melhores por
+        # similaridade vetorial, dentro da norma citada
+        palavras_pergunta = _palavras(pergunta)
+        termos, pares = set(palavras_pergunta), _pares(palavras_pergunta)
+
+        def nota_lexical(i, com_pares):
+            nota = sum(self.idf.get(p, 0) for p in termos & self.palavras[i])
+            return nota + PESO_PAR * len(pares & self.pares[i]) if com_pares else nota
+
+        lexical = sorted(universo, key=lambda i: -nota_lexical(i, False))
+        lexical_pares = sorted(universo, key=lambda i: -nota_lexical(i, True))
         indices = torch.tensor(list(universo), device=scores.device)
         vetorial = indices[scores[indices].topk(min(CANDIDATOS_RERANK, len(indices))).indices].tolist()
-        candidatos = list(dict.fromkeys(lexical[:CANDIDATOS_RERANK] + vetorial))
+        candidatos = list(dict.fromkeys(lexical[:CANDIDATOS_RERANK] + lexical_pares[:CANDIDATOS_RERANK] + vetorial))
 
+        # Ordem final: fusão (RRF) do rerank com o ranking lexical com pares. O rerank sozinho confunde
+        # linhas de tabela parecidas (ex.: "triagem hematológica" × "triagem clínica" na RDC 50/2002).
         notas = self.reranker.predict([(pergunta, self.textos[i]) for i in candidatos], batch_size=32)
-        melhores = sorted(zip(notas, candidatos), reverse=True)[:TRECHOS_CONTEXTO]
-        return [self.textos[i] for _, i in melhores]
+        pos_rerank = {i: k for k, (_, i) in enumerate(sorted(zip(notas, candidatos), reverse=True))}
+        pos_lexical = {i: k for k, i in enumerate(lexical_pares)}
+        fusao = sorted(candidatos, key=lambda i: -(1 / (K_RRF + pos_rerank[i]) + 1 / (K_RRF + pos_lexical[i])))
+        return [self.textos[i] for i in fusao[:TRECHOS_CONTEXTO]]
 
 
 def montar_prompt(texto_usuario, trechos=None):
