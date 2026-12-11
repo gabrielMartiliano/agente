@@ -6,8 +6,10 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 from peft import LoraConfig, get_peft_model
 from trl import SFTTrainer, SFTConfig
+from transformers.trainer_utils import get_last_checkpoint
 from datasets import load_dataset
 import os
+import sys
 
 # ==========================================
 # 0. CONFIGURAÇÃO DE CAMINHOS (PASTA NVIDIA)
@@ -95,12 +97,14 @@ trainer = SFTTrainer(
     train_dataset=dataset,
     args=SFTConfig(
         dataset_text_field="text",
-        max_length=1024,
+        max_length=1536,  # prompt com 5 trechos do RAG chega a ~1.300 tokens
         per_device_train_batch_size=1,
         gradient_accumulation_steps=4,
-        max_steps=60,
+        num_train_epochs=3,
         learning_rate=2e-4,
-        logging_steps=1,
+        logging_steps=10,
+        save_strategy="epoch",
+        save_total_limit=2,
         output_dir=caminho_checkpoints,
         optim="adamw_8bit",
         bf16=usa_bf16,
@@ -110,7 +114,12 @@ trainer = SFTTrainer(
 )
 
 print("\nIniciando o treinamento. Acompanhe o consumo de memória...")
-trainer.train()
+# Use "--retomar" para continuar do último checkpoint salvo em training/checkpoints_salvos
+retomar = "--retomar" in sys.argv
+ultimo_checkpoint = get_last_checkpoint(caminho_checkpoints) if retomar and os.path.isdir(caminho_checkpoints) else None
+if retomar:
+    print(f"Retomando do checkpoint: {ultimo_checkpoint}" if ultimo_checkpoint else "Nenhum checkpoint encontrado; iniciando do zero.")
+trainer.train(resume_from_checkpoint=ultimo_checkpoint)
 mostrar_memoria()
 
 # ==========================================
